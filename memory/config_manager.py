@@ -78,8 +78,8 @@ def save_assistant_config(assistant_name: str, user_name: str) -> None:
 # ── Assistant voice ──────────────────────────────────────────────────────────
 # Gemini Live prebuilt voices. Names are proper nouns — identical in every
 # language, so this list is safe to show verbatim in any locale.
-AVAILABLE_VOICES = ["Charon", "Puck", "Kore", "Fenrir", "Aoede"]
-DEFAULT_VOICE    = "Charon"
+AVAILABLE_VOICES = ["Fenrir", "Charon", "Puck", "Kore", "Aoede"]
+DEFAULT_VOICE    = "Fenrir"
 
 
 def get_voice() -> str:
@@ -177,24 +177,18 @@ def save_push_to_talk_enabled(enabled: bool) -> None:
     _save_flag("push_to_talk_enabled", enabled)
 
 
-HUD_STYLES = ("face", "core")
+HUD_STYLES = ("santa", "face", "core")
 
 
 def get_hud_style() -> str:
-    """Which centrepiece the HUD draws: the animated head, or the reactor core.
-
-    Taste, not capability — both render in the same software painter and cost
-    about the same. Defaults to the head because that is what MARK LIV shipped
-    with; anyone who preferred the older look can switch back in ⚙ and the
-    choice survives a restart.
-    """
-    v = str(load_api_keys().get("hud_style", "face")).strip().lower()
-    return v if v in HUD_STYLES else "face"
+    """Which centrepiece the HUD draws: Santa portrait, animated head, or reactor core."""
+    v = str(load_api_keys().get("hud_style", "santa")).strip().lower()
+    return v if v in HUD_STYLES else "santa"
 
 
 def save_hud_style(style: str) -> None:
     s = str(style or "").strip().lower()
-    _save_flag("hud_style", s if s in HUD_STYLES else "face")
+    _save_flag("hud_style", s if s in HUD_STYLES else "santa")
 
 
 # ── Live-session tuning ──────────────────────────────────────────────────────
@@ -432,11 +426,10 @@ def save_plugin_enabled(plugin_name: str, enabled: bool) -> None:
 
 
 def get_hud_style() -> str:
-    """Return HUD visual style ('face' or 'core'). Defaults to 'face'."""
-    return str(load_api_keys().get("hud_style", "face")).strip().lower() or "face"
+    """Return HUD visual style ('santa')."""
+    return "santa"
 
 
 def save_hud_style(style: str) -> None:
-    """Persist the selected HUD visual style ('face' or 'core')."""
-    s = "core" if str(style).strip().lower() == "core" else "face"
-    _patch_config(hud_style=s)
+    """Persist the HUD visual style ('santa')."""
+    _patch_config(hud_style="santa")

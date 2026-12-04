@@ -44,6 +44,11 @@ try:
 except Exception:
     GestureTracker = None
 
+try:
+    from PyQt6.QtWebEngineWidgets import QWebEngineView
+except Exception:
+    QWebEngineView = None
+
 
 def _base_dir() -> Path:
     if getattr(sys, "frozen", False):
@@ -65,8 +70,8 @@ def _read_full_config() -> dict:
 
 # Single source of truth for the release name — the window title, the header
 # badge and the readme must never disagree again.
-APP_VERSION  = "MARK LIV"
-APP_PROTOCOL = APP_VERSION.split()[-1]
+APP_VERSION  = "NORTH POLE AI"
+APP_PROTOCOL = "SANTA"
 
 _DEFAULT_W, _DEFAULT_H = 980, 700
 _MIN_W,     _MIN_H     = 820, 580
@@ -480,7 +485,7 @@ class HudCanvas(QWidget):
             from memory.config_manager import get_hud_style
             self.hud_style = get_hud_style()
         except Exception:
-            self.hud_style = "face"
+            self.hud_style = "santa"
         self._core_phase = 0.0
 
         self._tick       = 0
@@ -538,6 +543,20 @@ class HudCanvas(QWidget):
         self._tmr = QTimer(self)
         self._tmr.timeout.connect(self._step)
         self._tmr.start(16)
+
+        # Load attached AI Santa portrait & initialize festive snow particles
+        self._santa_pixmap: QPixmap | None = None
+        _santa_img = CONFIG_DIR / "santa_bg.jpg"
+        if _santa_img.exists():
+            _pm = QPixmap(str(_santa_img))
+            if not _pm.isNull():
+                self._santa_pixmap = _pm
+        self._snowflakes = [
+            [random.random(), random.random(), 0.04 + random.random() * 0.07,
+             1.4 + random.random() * 2.4, 90 + random.randint(0, 130)]
+            for _ in range(45)
+        ]
+        self._mouth_open = 0.0
 
     def set_floating_news(self, items: list[dict]) -> None:
         """Position holographic floating news boxes on left and right of HUD."""
@@ -853,6 +872,22 @@ class HudCanvas(QWidget):
         if self.gesture_banner_alpha > 0.0:
             self.gesture_banner_alpha = max(0.0, self.gesture_banner_alpha - dt * 0.55)
 
+        for sf in self._snowflakes:
+            sf[1] += sf[2] * dt
+            sf[0] += math.sin(self._core_phase * 1.3 + sf[3]) * 0.008 * dt
+            if sf[1] > 1.02:
+                sf[1] = -0.02
+                sf[0] = random.random()
+
+        # Smooth mouth openness for Santa portrait lip-sync (viseme-driven, with amp fallback)
+        if v_open is not None and self.speaking:
+            tgt_mouth = max(0.0, min(1.0, float(v_open) * 1.25))
+        elif self.speaking:
+            tgt_mouth = max(0.0, min(1.0, amp * 1.45))
+        else:
+            tgt_mouth = 0.0
+        self._mouth_open += (tgt_mouth - self._mouth_open) * 0.55
+
 
         if self._avatar is not None and self.hud_style == "face":
             self._avatar.step(dt, amp, speaking=self.speaking,
@@ -1071,6 +1106,67 @@ class HudCanvas(QWidget):
             p.drawText(QRectF(cx - r, cy - fsz, r * 2, fsz * 2),
                        Qt.AlignmentFlag.AlignCenter, name)
 
+    def _paint_santa(self, p: QPainter, cx: float, cy: float, max_w: float, max_h: float):
+        """Render the attached AI Santa image full-bleed across the HUD with live speaking lip-sync and snow."""
+        pm = self._santa_pixmap
+        if pm is None or pm.isNull():
+            return
+
+        W, H = float(self.width()), float(self.height())
+        mouth = self._mouth_open
+        amp = self._amp_disp
+        pulse = 1.0 + (0.018 * amp if self.speaking else 0.004 * math.sin(self._core_phase * 1.5))
+        rect = QRectF(0.0, 0.0, W, H)
+
+        p.save()
+        p.setClipRect(rect)
+
+        # Draw the Santa photo normally as one unbroken image (aspect-fill)
+        pw, ph = pm.width(), pm.height()
+        scale = max(W / pw, H / ph)
+        dw, dh = pw * scale, ph * scale
+        dx0 = (W - dw) / 2.0
+        dy0 = (H - dh) / 2.0
+        p.drawPixmap(QRectF(dx0, dy0, dw, dh), pm, QRectF(0, 0, pw, ph))
+
+        # Warm festive speaking glow around edges
+        if self.speaking or amp > 0.03:
+            glow_col = QColor("#ffd166")
+            glow_col.setAlpha(int(120 * min(1.0, amp * 1.6)))
+            p.setPen(QPen(glow_col, 4.0))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRect(rect.adjusted(2, 2, -2, -2))
+
+        # Subtle dark gradient at bottom so status pill & equalizer bars read clearly
+        vig = QLinearGradient(0.0, H * 0.68, 0.0, H)
+        vig.setColorAt(0.0, QColor(0, 0, 0, 0))
+        vig.setColorAt(1.0, QColor(14, 2, 4, 185))
+        p.fillRect(rect, vig)
+
+        # Live golden speech equalizer bars along bottom when Santa speaks
+        if self.speaking or amp > 0.03:
+            n_bars = 23
+            bar_w = 3.5
+            gap = 6.0
+            total_w = n_bars * bar_w + (n_bars - 1) * gap
+            bx0 = W / 2.0 - total_w / 2.0
+            by_base = H - 18.0
+            p.setPen(Qt.PenStyle.NoPen)
+            for bi in range(n_bars):
+                env = 1.0 - abs(bi - (n_bars - 1) / 2.0) / ((n_bars - 1) / 2.0)
+                wave = 0.35 + 0.65 * abs(math.sin(self._core_phase * 11.0 + bi * 0.65))
+                bh = max(3.0, (4.0 + 26.0 * max(amp, mouth * 0.7) * wave) * (0.4 + 0.6 * env))
+                p.setBrush(QBrush(QColor(255, 214, 102, 225)))
+                p.drawRoundedRect(QRectF(bx0 + bi * (bar_w + gap), by_base - bh, bar_w, bh), 1.5, 1.5)
+
+        # Falling snow across the full Santa scene
+        p.setPen(Qt.PenStyle.NoPen)
+        for sx, sy, _, sr, sa in self._snowflakes:
+            p.setBrush(QBrush(QColor(255, 250, 245, sa)))
+            p.drawEllipse(QPointF(sx * W, sy * H), sr, sr)
+
+        p.restore()
+
     def paintEvent(self, _):
         p = QPainter(self)
         if not p.isActive():      # device not ready (e.g. 0-size during layout) — skip cleanly
@@ -1095,35 +1191,8 @@ class HudCanvas(QWidget):
         # capped by width, so it fills the HUD at any window size — including
         # fullscreen — without ever colliding with the status text below.
         _sy_status = cy + fw * 0.40
-        if self._avatar is not None and self.hud_style == "face":
-            _band_t = 12.0
-            _band_h = max(60.0, _sy_status - 12.0 - _band_t)
-            _r_head = min(fw * 0.355, _band_h / (self._avatar.SPAN + 0.08)) * self.gesture_scale
-            _head_cy = _band_t + (_band_h - self._avatar.SPAN * _r_head) / 2.0 + _r_head
-
-            if self.muted:
-                _main = _acc = qcol(C.MUTED_C)
-            else:
-                _main = qcol(C.PRI)
-                if self.speaking:
-                    _acc = qcol(C.ACC)
-                elif self.state in ("THINKING", "PROCESSING"):
-                    _acc = qcol(C.ACC2)
-                elif self.state == "LISTENING":
-                    _acc = qcol(C.GREEN)
-                else:
-                    _acc = qcol(C.PRI)
-            self._avatar.paint(p, cx, _head_cy, _r_head, _main, _acc, qcol(C.BG))
-
-        # reactor core — the other centrepiece, and the fallback if the head
-        # could not be built. There is no third path: the old face.png branch
-        # was unreachable (no such file ships) and the bare orb it fell through
-        # to is what this replaces.
-        else:
-            _band_t = 12.0
-            _band_h = max(60.0, _sy_status - 12.0 - _band_t)
-            _r = min(W * 0.46, _band_h / 2.0) * self.gesture_scale
-            self._paint_core(p, cx, _band_t + _band_h / 2.0, _r, W, _band_h)
+        if self._santa_pixmap is not None and not self._santa_pixmap.isNull():
+            self._paint_santa(p, cx, cy, W, H)
 
         # ── Holographic Hand Gesture Banner ──
         if self.gesture_banner_alpha > 0.02 and self.gesture_banner_text:
@@ -3643,6 +3712,7 @@ class MainWindow(QMainWindow):
     _gesture_pan_sig   = pyqtSignal(float, float) # (dx, dy) avatar look pan
     _finger_pointer_sig = pyqtSignal(float, float, str) # (norm_x, norm_y, action: "move"|"open_2finger"|"release")
     _news_cmd_sig       = pyqtSignal(str, int)          # ("close"|"open", index)
+    _web_hud_sig        = pyqtSignal(str)               # URL to embed in HUD WebEngineView
 
 
     def __init__(self, face_path: str):
@@ -3744,10 +3814,34 @@ class MainWindow(QMainWindow):
         )
         _cam_v.addWidget(self._cam_live_lbl, stretch=1)
 
-        # Stack: 0 = animated HUD, 1 = live camera
+        # Stack: 0 = animated HUD, 1 = live camera, 2 = embedded 3D Santa Web UI (if QtWebEngine installed)
         self._hud_cam_stack = QStackedWidget()
         self._hud_cam_stack.addWidget(self.hud)
         self._hud_cam_stack.addWidget(_cam_cont)
+        self._web_hud_view = None
+        if QWebEngineView is not None:
+            _web_cont = QWidget()
+            _web_v = QVBoxLayout(_web_cont)
+            _web_v.setContentsMargins(0, 0, 0, 0)
+            _web_v.setSpacing(0)
+            _web_hdr = QHBoxLayout()
+            _web_hdr.setContentsMargins(8, 4, 8, 4)
+            _web_t = QLabel("🎅  3D SANTA WORKSHOP HUD")
+            _web_t.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+            _web_t.setStyleSheet(f"color: {C.PRI}; background: transparent;")
+            _web_hdr.addWidget(_web_t)
+            _web_hdr.addStretch()
+            _web_x = QPushButton("✕  PORTRAIT HUD")
+            _web_x.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+            _web_x.setCursor(Qt.CursorShape.PointingHandCursor)
+            _web_x.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
+            _web_x.clicked.connect(lambda: self._hud_cam_stack.setCurrentIndex(0))
+            _web_hdr.addWidget(_web_x)
+            _web_v.addLayout(_web_hdr)
+            self._web_hud_view = QWebEngineView()
+            _web_v.addWidget(self._web_hud_view, stretch=1)
+            self._hud_cam_stack.addWidget(_web_cont)
+        self._web_hud_sig.connect(self._show_embedded_web_hud)
 
         self._center_split = QSplitter(Qt.Orientation.Vertical)
         self._center_split.setStyleSheet(f"""
@@ -4418,6 +4512,22 @@ class MainWindow(QMainWindow):
         self._gesture_btn.setCheckable(True)
         self._gesture_btn.clicked.connect(self._toggle_gestures)
         lay.addWidget(self._gesture_btn)
+        lay.addSpacing(6)
+
+        self._web_btn = QPushButton("🌐 3D SANTA WEB")
+        self._web_btn.setFixedHeight(26)
+        self._web_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        self._web_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._web_btn.setToolTip("Launch the React + LiveAvatar 3D Santa Workshop Web UI")
+        self._web_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: transparent; color: {C.PRI};
+                border: 1px solid {C.PRI_DIM}; border-radius: 4px; padding: 0 8px;
+            }}
+            QPushButton:hover {{ color: {C.WHITE}; border-color: {C.PRI}; background: {C.PRI_GHO}; }}
+        """)
+        self._web_btn.clicked.connect(self._open_santa_web_ui)
+        lay.addWidget(self._web_btn)
         lay.addStretch()
 
         mid = QVBoxLayout(); mid.setSpacing(1)
@@ -4427,7 +4537,9 @@ class MainWindow(QMainWindow):
         self._title_lbl.setFont(QFont("Courier New", 17, QFont.Weight.Bold))
         self._title_lbl.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         mid.addWidget(self._title_lbl)
-        _sub_text = ("A Friendly Assistant"
+        _sub_text = ("Real AI Santa · North Pole Workshop"
+                     if _disp == "SANTA"
+                     else "A Friendly Assistant"
                      if _disp in ("JARVIS", "J.A.R.V.I.S")
                      else "Personal AI Assistant")
         self._sub_lbl = QLabel(_sub_text)
@@ -4451,6 +4563,57 @@ class MainWindow(QMainWindow):
         right_col.addWidget(self._date_lbl)
         lay.addLayout(right_col)
         return w
+
+    def _open_santa_web_ui(self):
+        """Start the FastAPI LiveAvatar backend if needed and open the React Santa Workshop UI."""
+        def _launch():
+            import urllib.request
+            import webbrowser
+            url = "http://127.0.0.1:8001"
+            health_url = f"{url}/api/health"
+
+            def _is_healthy() -> bool:
+                try:
+                    with urllib.request.urlopen(health_url, timeout=0.6) as resp:
+                        return resp.status == 200
+                except Exception:
+                    return False
+
+            if not _is_healthy():
+                try:
+                    subprocess.Popen(
+                        [sys.executable, "-m", "uvicorn", "backend.main:app",
+                         "--host", "127.0.0.1", "--port", "8001"],
+                        cwd=str(BASE_DIR),
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        **_WIN_HIDE,
+                    )
+                    for _ in range(20):
+                        if _is_healthy():
+                            break
+                        time.sleep(0.35)
+                except Exception as exc:
+                    self._log_sig.emit(f"SYS: Could not start 3D Santa Web backend: {exc}")
+                    return
+
+            if not _is_healthy():
+                self._log_sig.emit("SYS: 3D Santa Web backend did not respond on port 8001.")
+                return
+
+            if self._web_hud_view is not None:
+                self._web_hud_sig.emit(url)
+            else:
+                webbrowser.open(url)
+                self._log_sig.emit(f"SYS: Opened 3D Santa Workshop Web UI at {url}")
+
+        threading.Thread(target=_launch, daemon=True).start()
+
+    def _show_embedded_web_hud(self, url: str):
+        if self._web_hud_view is not None:
+            self._web_hud_view.setUrl(QUrl(url))
+            self._hud_cam_stack.setCurrentIndex(2)
+            self._log.append_log(f"SYS: Loaded 3D Santa Workshop UI inside HUD ({url})")
 
     def _tick_clock(self):
         self._clock_lbl.setText(time.strftime("%H:%M:%S"))
@@ -4563,6 +4726,31 @@ class MainWindow(QMainWindow):
         sep2 = QFrame(); sep2.setFrameShape(QFrame.Shape.HLine)
         sep2.setStyleSheet(f"color: {C.BORDER}; margin: 2px 0;")
         lay.addWidget(sep2)
+
+        lay.addWidget(_sec("WISH CATEGORIES & GIFT"))
+        cat_row = QHBoxLayout(); cat_row.setSpacing(4)
+        _cat_style = f"""
+            QPushButton {{
+                background: {C.PANEL2}; color: {C.TEXT};
+                border: 1px solid {C.BORDER_B}; border-radius: 3px;
+                padding: 3px 4px;
+            }}
+            QPushButton:hover {{ background: {C.PRI_GHO}; border-color: {C.PRI}; color: {C.WHITE}; }}
+        """
+        for label, prefix in [
+            ("✍ Wish",  "Write a heartfelt Christmas wish for "),
+            ("📚 Learn", "Explain this clearly: "),
+            ("📋 Plan",  "Help me plan step by step: "),
+            ("🧠 Solve", "Break down and solve this: "),
+            ("🎁 Gift",  "Send an online Christmas gift greeting via WhatsApp or SMS to "),
+        ]:
+            btn = QPushButton(label)
+            btn.setFont(QFont("Courier New", 7, QFont.Weight.Bold))
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setStyleSheet(_cat_style)
+            btn.clicked.connect(lambda _=False, p=prefix: self._prefill_prompt(p))
+            cat_row.addWidget(btn)
+        lay.addLayout(cat_row)
 
         lay.addWidget(_sec("COMMAND INPUT"))
         lay.addLayout(self._build_input_row())
@@ -4823,42 +5011,12 @@ class MainWindow(QMainWindow):
     ]
 
     def _on_gesture_swipe(self, direction: str):
-        """
-        Hand swipe ONLY switches between the TWO HUD modes:
-        1. JARVIS 3D Holographic Face Avatar ('face')
-        2. Ultron Arc Reactor Core ('core')
-        No theme colors and no news hijacking.
-        """
-        direction = (direction or "").lower()
-        current = getattr(self.hud, 'hud_style', 'face')
-
-        if direction == "left":
-            new_style = "core"
-        elif direction == "right":
-            new_style = "face"
-        else:
-            new_style = "core" if current == "face" else "face"
-
-        self.hud.hud_style = new_style
+        """Keep Santa HUD active on swipe."""
+        self.hud.hud_style = "santa"
         self.hud.update()
         if hasattr(self, '_refresh_hud_btn'):
             self._refresh_hud_btn()
-        _play_jarvis_hologram_sound()
-
-        if new_style == "core":
-            self.hud.glance(-1.0, 0.0, hold=0.6)
-            self.hud.show_gesture_feedback("◈ HUD: ULTRON ARC REACTOR ⚡")
-            self._log.append_log("HUD: Switched to Ultron Arc Reactor via Hand Swipe.")
-        else:
-            self.hud.glance(1.0, 0.0, hold=0.6)
-            self.hud.show_gesture_feedback("◈ HUD: JARVIS 3D FACE AVATAR 👤")
-            self._log.append_log("HUD: Switched to JARVIS 3D Hologram Face via Hand Swipe.")
-
-        try:
-            from memory.config_manager import save_hud_style
-            save_hud_style(new_style)
-        except Exception:
-            pass
+        self.hud.show_gesture_feedback("🎅 HUD: SANTA WORKSHOP")
 
     def _on_gesture_zoom(self, scale: float):
         pass
@@ -5573,14 +5731,6 @@ class MainWindow(QMainWindow):
 
         lay.addWidget(_fl("[F4] Mute  ·  [F11] Fullscreen"))
         lay.addStretch()
-
-        by_lbl = QLabel('<a href="https://www.instagram.com/kashurengineer/" style="color: #00e5ff; text-decoration: none; font-weight: 900; font-size: 11px; letter-spacing: 0.8px;">⚡ By Kashur Engineer ↗</a>')
-        by_lbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        by_lbl.setOpenExternalLinks(True)
-        by_lbl.setCursor(Qt.CursorShape.PointingHandCursor)
-        by_lbl.setStyleSheet("background: transparent;")
-        by_lbl.setToolTip("Visit @kashurengineer on Instagram")
-        lay.addWidget(by_lbl)
         return w
 
     def _on_file_selected(self, path: str):
@@ -5824,40 +5974,24 @@ class MainWindow(QMainWindow):
 
 
     def _refresh_hud_btn(self):
-        from memory.config_manager import get_hud_style
-        face = get_hud_style() == "face"
-        # Neither state is "off", so both read as active — this is a choice
-        # between two things, not a switch with a disabled side.
         style = f"""
             QPushButton {{ background: {C.PANEL2}; color: {C.PRI};
                 border: 1px solid {C.BORDER_A}; border-radius: 3px;
                 text-align: left; padding: 0 8px; }}
             QPushButton:hover {{ color: {C.WHITE}; border: 1px solid {C.BORDER_B}; }}"""
-        self._hud_btn.setText("🧑  HUD: ANIMATED FACE" if face
-                              else "◉  HUD: REACTOR CORE")
+        self._hud_btn.setText("🎅  HUD: SANTA WORKSHOP")
         self._hud_btn.setStyleSheet(style)
-        self._hud_btn.setToolTip(
-            "An animated head that speaks your words and shows what JARVIS is "
-            "doing. Tap to switch to the reactor core."
-            if face else
-            "A reactor core that turns with the state and moves with your voice. "
-            "Tap to switch to the animated head.")
+        self._hud_btn.setToolTip("Santa Workshop HUD is active.")
 
     def _toggle_hud_style(self):
-        """Swap the centrepiece. Both objects stay in memory, so the change is
-        instant and switching back costs nothing."""
-        from memory.config_manager import get_hud_style, save_hud_style
-        want = "core" if get_hud_style() == "face" else "face"
-        save_hud_style(want)
+        from memory.config_manager import save_hud_style
+        save_hud_style("santa")
         try:
-            self.hud.hud_style = want
+            self.hud.hud_style = "santa"
             self.hud.update()
         except Exception:
             pass
         self._refresh_hud_btn()
-        self._log.append_log(
-            "SYS: HUD switched to the animated face." if want == "face"
-            else "SYS: HUD switched to the reactor core.")
 
     def _toggle_ptt(self):
         from memory.config_manager import (get_push_to_talk_enabled,
@@ -6216,9 +6350,16 @@ class MainWindow(QMainWindow):
                 QPushButton:hover {{ background: #001f10; }}
             """)
 
+    def _prefill_prompt(self, prefix: str):
+        self._input.setText(prefix)
+        self._input.setFocus()
+        self._input.setCursorPosition(len(prefix))
+
     def _send(self):
         txt = self._input.text().strip()
-        if not txt: return
+        if not txt:
+            self._log.append_log("SYS: Please enter a wish, question, or gift message first.")
+            return
         self._input.clear()
         self._log.append_log(f"You: {txt}")
         if self.on_text_command:

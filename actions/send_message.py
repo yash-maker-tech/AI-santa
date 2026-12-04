@@ -152,6 +152,36 @@ def _desktop_send(app_name: str, receiver: str, message: str) -> str:
 def _send_whatsapp(receiver: str, message: str) -> str:
     return _desktop_send("WhatsApp", receiver, message)
 
+
+def _send_sms(receiver: str, message: str) -> str:
+    """Send an SMS via Windows Phone Link desktop automation, with sms: URI fallback."""
+    _require_pyautogui()
+    os_name = _get_os()
+
+    if os_name == "windows" and _open_app("Phone Link"):
+        time.sleep(1.5)
+        # Start a new message in Phone Link (Ctrl+N), enter recipient, then message
+        pyautogui.hotkey("ctrl", "n")
+        time.sleep(0.8)
+        _paste_text(receiver)
+        time.sleep(1.0)
+        pyautogui.press("enter")
+        time.sleep(0.6)
+        _paste_text(message)
+        time.sleep(0.2)
+        pyautogui.press("enter")
+        time.sleep(0.3)
+        return f"SMS sent to {receiver} via Phone Link."
+
+    # Fallback: open system sms: URI (pre-fills recipient and greeting in default SMS handler)
+    from urllib.parse import quote
+    clean_num = "".join(c for c in receiver if c.isdigit() or c == "+")
+    target = clean_num or receiver
+    uri = f"sms:{target}?body={quote(message)}"
+    if _open_browser_url(uri):
+        return f"Opened default SMS app with Christmas greeting prepared for {receiver} (please press Send if prompted)."
+    return f"Could not send SMS to {receiver}: Phone Link / SMS handler unavailable."
+
 def _send_telegram(receiver: str, message: str) -> str:
     return _desktop_send("Telegram", receiver, message)
 
@@ -214,6 +244,7 @@ def _send_messenger(receiver: str, message: str) -> str:
 
 _PLATFORM_MAP = [
     ({"whatsapp", "wp", "wapp"},              _send_whatsapp),
+    ({"sms", "text", "phone link", "message"}, _send_sms),
     ({"telegram", "tg"},                      _send_telegram),
     ({"instagram", "ig", "insta"},            _send_instagram),
     ({"signal"},                               _send_signal),
@@ -269,21 +300,24 @@ def send_message(
 # ── Tool declaration (auto-discovered by core/action_loader.py) ──────────────
 TOOL = {
     "name": "send_message",
-    "description": "Sends a text message via WhatsApp, Telegram, or other messaging platform.",
+    "description": (
+        "Sends a text message or online Christmas greeting gift via WhatsApp, SMS (Phone Link), "
+        "Telegram, or other messaging platform."
+    ),
     "parameters": {
         "type": "OBJECT",
         "properties": {
             "receiver": {
                 "type": "STRING",
-                "description": "Recipient contact name"
+                "description": "Recipient contact name or phone number"
             },
             "message_text": {
                 "type": "STRING",
-                "description": "The message to send"
+                "description": "The message or Christmas greeting gift text to send"
             },
             "platform": {
                 "type": "STRING",
-                "description": "Platform: WhatsApp, Telegram, etc."
+                "description": "Platform: WhatsApp, SMS, Telegram, etc."
             }
         },
         "required": [
